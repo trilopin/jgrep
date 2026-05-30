@@ -1,10 +1,238 @@
-// End-to-end tests live here. Each test should run the compiled `jgrep`
-// binary as a subprocess and compare its behaviour against system `grep`.
-//
-// Phase 0 placeholder: just proves the `tests/` harness compiles and runs.
-// Phase 2 is where you build the real "shell out and diff against grep" harness.
+// End-to-end tests: run the compiled `jgrep` binary as a subprocess and check
+// its behaviour (stdout, stderr, exit code). System `grep` is the oracle.
+
+use std::process::Command;
+
+struct Case {
+    name: &'static str,
+    path: &'static str,
+    pattern: &'static str,
+    want_stdoutput: &'static str,
+    want_stderr: &'static str,
+    want_exitstatus: u8,
+}
+
+const ORACLE_CASES: &[Case] = &[
+    Case {
+        name: "empty file never matches",
+        path: "fixtures/empty.txt",
+        pattern: "banana",
+        want_stdoutput: "",
+        want_stderr: "",
+        want_exitstatus: 1,
+    },
+    Case {
+        name: "match on a line without a trailing newline",
+        path: "fixtures/no_trailing_newline.txt",
+        pattern: "newline",
+        want_stdoutput: "third line no newline\n",
+        want_stderr: "",
+        want_exitstatus: 0,
+    },
+    Case {
+        name: "two literal matches",
+        path: "fixtures/sample.txt",
+        pattern: "banana",
+        want_stdoutput: "\
+apple banana cherry
+banana split
+",
+        want_stderr: "",
+        want_exitstatus: 0,
+    },
+    Case {
+        name: "digits",
+        path: "fixtures/sample.txt",
+        pattern: "123",
+        want_stdoutput: "123 numbers 456\n",
+        want_stderr: "",
+        want_exitstatus: 0,
+    },
+    Case {
+        name: "case-sensitive capitalized The",
+        path: "fixtures/sample.txt",
+        pattern: "The",
+        want_stdoutput: "\
+The quick brown fox
+The Quick Brown Fox
+",
+        want_stderr: "",
+        want_exitstatus: 0,
+    },
+    Case {
+        name: "space matches every line that contains one",
+        path: "fixtures/sample.txt",
+        pattern: " ",
+        want_stdoutput: "\
+The quick brown fox
+jumps over the lazy dog
+The Quick Brown Fox
+apple banana cherry
+banana split
+hello world
+HELLO WORLD
+foo bar baz
+123 numbers 456
+the end
+",
+        want_stderr: "",
+        want_exitstatus: 0,
+    },
+    Case {
+        name: "uppercase HELLO only",
+        path: "fixtures/sample.txt",
+        pattern: "HELLO",
+        want_stdoutput: "HELLO WORLD\n",
+        want_stderr: "",
+        want_exitstatus: 0,
+    },
+    Case {
+        name: "lowercase hello only",
+        path: "fixtures/sample.txt",
+        pattern: "hello",
+        want_stdoutput: "hello world\n",
+        want_stderr: "",
+        want_exitstatus: 0,
+    },
+    Case {
+        name: "no match on a populated file",
+        path: "fixtures/sample.txt",
+        pattern: "cucumber",
+        want_stdoutput: "",
+        want_stderr: "",
+        want_exitstatus: 1,
+    },
+];
+
+// Error scenarios. These can't use grep as an oracle — jgrep's diagnostics and
+// usage text are its own, so we assert jgrep's behaviour directly. `args` is a
+// slice so each case can pass a different number of arguments.
+struct ErrorCase {
+    name: &'static str,
+    args: &'static [&'static str],
+    want_stderr: &'static str,
+    want_exitstatus: u8,
+}
+
+const ERROR_CASES: &[ErrorCase] = &[
+    ErrorCase {
+        name: "no arguments",
+        args: &[],
+        want_stderr: "Usage jgrep <pattern> <file>\n",
+        want_exitstatus: 2,
+    },
+    ErrorCase {
+        name: "pattern but no path",
+        args: &["banana"],
+        want_stderr: "Usage jgrep <pattern> <file>\n",
+        want_exitstatus: 2,
+    },
+    ErrorCase {
+        name: "too many arguments",
+        args: &["banana", "fixtures/sample.txt", "extra"],
+        want_stderr: "Usage jgrep <pattern> <file>\n",
+        want_exitstatus: 2,
+    },
+    ErrorCase {
+        name: "missing file",
+        args: &["banana", "fixtures/non_existent.txt"],
+        want_stderr: "jgrep failed: No such file or directory (os error 2)\n",
+        want_exitstatus: 2,
+    },
+    ErrorCase {
+        name: "path is a directory",
+        args: &["banana", "fixtures"],
+        want_stderr: "jgrep failed: Is a directory (os error 21)\n",
+        want_exitstatus: 2,
+    },
+];
+
+/// Absolute path to the compiled `jgrep` binary.
+///
+/// Cargo sets `CARGO_BIN_EXE_<name>` at compile time for integration tests and
+/// guarantees the binary is built before the test runs — so we never have to
+/// hard-code `target/debug/jgrep`. `env!` reads it at compile time.
+fn jgrep() -> &'static str {
+    env!("CARGO_BIN_EXE_jgrep")
+}
 
 #[test]
-fn placeholder_harness_runs() {
-    assert_eq!(2 + 2, 4);
+fn error_test() {
+    for case in ERROR_CASES {
+        let output = Command::new(jgrep())
+            .args(case.args)
+            .output()
+            .expect("failed to spawn jgrep");
+
+        assert_eq!(
+            output.status.code(),
+            Some(i32::from(case.want_exitstatus)),
+            "case `{}`: exit code differs from expected",
+            case.name
+        );
+
+        let stdout = String::from_utf8(output.stdout).expect("stdout was not UTF-8");
+        assert_eq!(stdout, "", "case `{}`: stdout should be empty", case.name);
+
+        let stderr = String::from_utf8(output.stderr).expect("stderr was not UTF-8");
+        assert_eq!(
+            stderr, case.want_stderr,
+            "case `{}`: stderr differs from expected",
+            case.name
+        );
+    }
+}
+
+#[test]
+fn grep_against_jgrep() {
+    for case in ORACLE_CASES {
+        // jgrep
+        let jgrep_output = Command::new(jgrep())
+            .args([case.pattern, case.path])
+            .output()
+            .expect("failed to spawn jgrep");
+        let jgrep_stdout = String::from_utf8(jgrep_output.stdout).expect("stdout was not UTF-8");
+        let jgrep_stderr = String::from_utf8(jgrep_output.stderr).expect("stderr was not UTF-8");
+
+        let grep_output = Command::new("grep")
+            .args(["-F", case.pattern, case.path])
+            .output()
+            .expect("failed to spawn grep");
+        let grep_stdout = String::from_utf8(grep_output.stdout).expect("stdout was not UTF-8");
+        let grep_stderr = String::from_utf8(grep_output.stderr).expect("stderr was not UTF-8");
+
+        assert_eq!(
+            jgrep_output.status.code(),
+            grep_output.status.code(),
+            "case `{}`: exit code differs from grep",
+            case.name
+        );
+        assert_eq!(
+            jgrep_stdout, grep_stdout,
+            "case `{}`: stdout differs from grep",
+            case.name
+        );
+        assert_eq!(
+            jgrep_stderr, grep_stderr,
+            "case `{}`: stderr differs from grep",
+            case.name
+        );
+
+        assert_eq!(
+            jgrep_output.status.code(),
+            Some(i32::from(case.want_exitstatus)),
+            "case `{}`: exit code differs from expected",
+            case.name
+        );
+        assert_eq!(
+            jgrep_stdout, case.want_stdoutput,
+            "case `{}`: stdout differs from expected",
+            case.name
+        );
+        assert_eq!(
+            jgrep_stderr, case.want_stderr,
+            "case `{}`: stderr differs from expected",
+            case.name
+        );
+    }
 }

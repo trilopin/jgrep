@@ -49,4 +49,15 @@ To auto-apply formatting: `cargo fmt`.
 
 ## Supported grep features
 
-_To be filled in as milestones land._
+Milestones completed so far (Phases 1–3):
+
+- **Literal substring search** of a single file: `jgrep <pattern> <path>` prints
+  matching lines, matching `grep -F <pattern> <path>` byte-for-byte.
+- **Unix exit codes:** `0` = at least one line matched, `1` = no match, `2` = error.
+- **Error handling** with messages on stderr for: wrong argument count (usage),
+  missing file, and a path that is a directory. (Permission-denied is handled the
+  same way — verified manually — but not covered by an automated test, since it
+  requires runtime `chmod` setup that git can't version.)
+
+Not yet implemented: stdin, flags (`-i`/`-v`/`-n`/`-c`), multiple files / `-r`,
+and real regular expressions.
