@@ -1,6 +1,6 @@
 /target
 
-# Large generated fixture for performance testing (Stretch milestone).
-# Regenerate locally, e.g.:
-#   yes "$(cat fixtures/sample.txt)" | head -c 300000000 > fixtures/large.txt
+# Large real-world fixture for performance testing (Stretch milestone).
+# Host-specific log data — regenerate locally from the system journal, e.g.:
+#   journalctl --no-pager -o short-iso | tail -n 120000 > fixtures/large.txt
 /fixtures/large.txt
