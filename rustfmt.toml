@@ -1,0 +1,3 @@
+# Default rustfmt configuration.
+# Pinning the edition keeps `cargo fmt` deterministic across toolchains.
+edition = "2024"

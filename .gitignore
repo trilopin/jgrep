@@ -1,0 +1,6 @@
+/target
+
+# Large generated fixture for performance testing (Stretch milestone).
+# Regenerate locally, e.g.:
+#   yes "$(cat fixtures/sample.txt)" | head -c 300000000 > fixtures/large.txt
+/fixtures/large.txt

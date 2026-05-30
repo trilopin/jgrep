@@ -1,0 +1,52 @@
+# jgrep
+
+A grep-like line search tool, built incrementally as a Rust learning exercise.
+See [`jgrep-takehome.md`](./jgrep-takehome.md) for the full milestone plan.
+
+## Build, test, run
+
+```sh
+cargo build              # compile
+cargo run -- <pattern> <path>   # run (args after `--`)
+cargo test               # unit tests (beside code) + e2e tests (tests/)
+```
+
+## Lint bar
+
+Treat clippy as a strict reviewer — warnings are not allowed. The exact commands
+run before every commit:
+
+```sh
+cargo fmt --check                # formatting must be clean
+cargo clippy -- -D warnings      # zero warnings, denied as errors
+```
+
+To auto-apply formatting: `cargo fmt`.
+
+## Test layout
+
+- **Unit tests** live beside the code they cover (`#[cfg(test)] mod tests` in `src/`).
+- **End-to-end tests** live in [`tests/`](./tests/) and run the compiled binary as a
+  subprocess, comparing output against system `grep` (the oracle).
+
+## Fixtures
+
+[`fixtures/`](./fixtures/) holds the search corpus used during development and testing:
+
+| File                       | Purpose                                  |
+| -------------------------- | ---------------------------------------- |
+| `sample.txt`               | Normal file with known, mixed content    |
+| `empty.txt`                | Empty file                               |
+| `no_trailing_newline.txt`  | File whose final line has no `\n`         |
+| `unicode.txt`              | UTF-8 / multibyte content                |
+| `large.txt`                | Large generated file (git-ignored)       |
+
+## Decisions
+
+- **Argument parsing:** hand-rolled on top of `std::env::args` (no CLI crate), to
+  keep the learning focused on Rust ownership and avoid leaning on a framework.
+  `clap` remains an option to revisit at the flags milestone (Phase 5) if desired.
+
+## Supported grep features
+
+_To be filled in as milestones land._
