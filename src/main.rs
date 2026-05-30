@@ -10,13 +10,26 @@ mod search;
 
 fn main() {
     let args: Vec<String> = env::args().collect();
-    if args.len() != 3 {
-        eprintln!("Usage jgrep <pattern> <file>");
-        process::exit(2)
-    }
+    let config = match args.len() {
+        // read from stdin
+        2 => search::Config {
+            pattern: &args[1],
+            path: None,
+        },
+        // file passed
+        3 => search::Config {
+            pattern: &args[1],
+            path: args.get(2).map(String::as_str),
+        },
+        // otherwise error
+        _ => {
+            eprintln!("Usage jgrep <pattern> [file]");
+            process::exit(2)
+        }
+    };
 
     // step 1 does not reutnr anything, just cat the file
-    match search::run(&args[1], &args[2]) {
+    match search::run(config) {
         Ok(sr) => {
             if sr.total_matches == 0 {
                 process::exit(1);

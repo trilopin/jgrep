@@ -1,5 +1,13 @@
 use std::fs::File;
-use std::io::{BufRead, BufReader};
+use std::io::{self, BufRead, BufReader};
+
+pub struct Config<'a> {
+    // pattern to be matched
+    pub pattern: &'a str,
+    // path to the file to be checked
+    // if none, stdin will be taken (redirect must be active too)
+    pub path: Option<&'a str>,
+}
 
 pub struct SearchResult {
     pub total_matches: i32,
@@ -11,18 +19,21 @@ impl SearchResult {
     }
 }
 
-pub fn run(pattern: &str, path: &str) -> Result<SearchResult, Box<dyn std::error::Error>> {
+pub fn run(config: Config) -> Result<SearchResult, Box<dyn std::error::Error>> {
     let mut jres = SearchResult::new();
+    let path = config.path.filter(|&p| p != "-");
 
-    let file = File::open(path)?;
-    let reader = BufReader::new(file);
+    let reader: Box<dyn BufRead> = match path {
+        Some(path) => Box::new(BufReader::new(File::open(path)?)),
+        None => Box::new(io::stdin().lock()),
+    };
 
     // let mut line_number: usize = 0;
     for line in reader.lines() {
         match line {
             Ok(l) => {
                 // line_number += 1;
-                if l.contains(pattern) {
+                if l.contains(config.pattern) {
                     // later we'll include lines and file names
                     // println!("{}:{}\t{}", path, line_number, l);
                     println!("{}", l);
@@ -57,10 +68,11 @@ mod tests {
         ];
 
         for (file_name, pattern, want) in cases {
-            let pattern = String::from(pattern);
-            let path = String::from(file_name);
-
-            let result = run(&pattern, &path).expect("run should succeed on a readable fixture");
+            let config = Config {
+                pattern: &String::from(pattern),
+                path: Some(&String::from(file_name)),
+            };
+            let result = run(config).expect("run should succeed on a readable fixture");
             assert_eq!(
                 result.total_matches, want,
                 "failed (pattern={pattern:?}, file_name={file_name:?})"

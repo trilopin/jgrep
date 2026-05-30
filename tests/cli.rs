@@ -1,7 +1,9 @@
 // End-to-end tests: run the compiled `jgrep` binary as a subprocess and check
 // its behaviour (stdout, stderr, exit code). System `grep` is the oracle.
 
+use std::io::Write;
 use std::process::Command;
+use std::process::Stdio;
 
 struct Case {
     name: &'static str,
@@ -118,19 +120,19 @@ const ERROR_CASES: &[ErrorCase] = &[
     ErrorCase {
         name: "no arguments",
         args: &[],
-        want_stderr: "Usage jgrep <pattern> <file>\n",
+        want_stderr: "Usage jgrep <pattern> [file]\n",
         want_exitstatus: 2,
     },
-    ErrorCase {
-        name: "pattern but no path",
-        args: &["banana"],
-        want_stderr: "Usage jgrep <pattern> <file>\n",
-        want_exitstatus: 2,
-    },
+    // ErrorCase {
+    //     name: "pattern but no path",
+    //     args: &["banana"],
+    //     want_stderr: "Usage jgrep <pattern> [file]\n",
+    //     want_exitstatus: 2,
+    // },
     ErrorCase {
         name: "too many arguments",
         args: &["banana", "fixtures/sample.txt", "extra"],
-        want_stderr: "Usage jgrep <pattern> <file>\n",
+        want_stderr: "Usage jgrep <pattern> [file]\n",
         want_exitstatus: 2,
     },
     ErrorCase {
@@ -232,6 +234,119 @@ fn grep_against_jgrep() {
         assert_eq!(
             jgrep_stderr, case.want_stderr,
             "case `{}`: stderr differs from expected",
+            case.name
+        );
+    }
+}
+
+enum Tool {
+    Grep,
+    Jgrep,
+}
+
+// tool that is able to run both grep and jgrep handling the plumbing
+fn run_piped(pattern: &str, input: &[u8], tool: Tool, path: Option<&str>) -> std::process::Output {
+    let mut program = match tool {
+        Tool::Grep => Command::new("grep"),
+        Tool::Jgrep => Command::new(jgrep()),
+    };
+
+    let mut args: Vec<&str> = match tool {
+        Tool::Grep => vec!["-F", pattern],
+        Tool::Jgrep => vec![pattern],
+    };
+    if let Some(p) = path {
+        args.push(p); // append "-" (or any path) when requested
+    }
+
+    let mut child = program
+        .args(args) // no path arg → stdin mode
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .expect("failed to spawn jgrep");
+
+    // Write the input, then DROP the stdin handle so the child sees EOF.
+    child
+        .stdin
+        .take() // move the ChildStdin out of `child`
+        .expect("child stdin missing")
+        .write_all(input)
+        .expect("failed to write stdin");
+    // ^ the ChildStdin temporary is dropped at the end of this statement,
+    //   closing the pipe — without this EOF the child blocks forever.
+
+    child.wait_with_output().expect("failed to wait for jgrep")
+}
+
+#[test]
+fn piped_oracle_without_file() {
+    for case in ORACLE_CASES {
+        let input = std::fs::read(case.path).expect("read fixture");
+
+        let jgrep_output = run_piped(case.pattern, &input, Tool::Jgrep, None);
+        let jgrep_stdout = String::from_utf8(jgrep_output.stdout).expect("stdout not UTF-8");
+
+        let grep_output = run_piped(case.pattern, &input, Tool::Grep, None);
+        let grep_stdout = String::from_utf8(grep_output.stdout).expect("stdout not UTF-8");
+
+        assert_eq!(
+            jgrep_stdout, case.want_stdoutput,
+            "case `{}`: stdout (piped)",
+            case.name
+        );
+        assert_eq!(
+            jgrep_output.status.code(),
+            Some(i32::from(case.want_exitstatus)),
+            "case `{}`: exit (piped)",
+            case.name
+        );
+        assert_eq!(
+            jgrep_stdout, grep_stdout,
+            "case `{}`: stdout (piped)",
+            case.name
+        );
+        assert_eq!(
+            jgrep_output.status.code(),
+            grep_output.status.code(),
+            "case `{}`: exit (piped)",
+            case.name
+        );
+    }
+}
+
+#[test]
+fn piped_oracle_with_dash() {
+    for case in ORACLE_CASES {
+        let input = std::fs::read(case.path).expect("read fixture");
+
+        let jgrep_output = run_piped(case.pattern, &input, Tool::Jgrep, Some("-"));
+        let jgrep_stdout = String::from_utf8(jgrep_output.stdout).expect("stdout not UTF-8");
+
+        let grep_output = run_piped(case.pattern, &input, Tool::Grep, Some("-"));
+        let grep_stdout = String::from_utf8(grep_output.stdout).expect("stdout not UTF-8");
+
+        assert_eq!(
+            jgrep_stdout, case.want_stdoutput,
+            "case `{}`: stdout (piped)",
+            case.name
+        );
+        assert_eq!(
+            jgrep_output.status.code(),
+            Some(i32::from(case.want_exitstatus)),
+            "case `{}`: exit (piped)",
+            case.name
+        );
+        assert_eq!(
+            jgrep_stdout, grep_stdout,
+            "case `{}`: stdout (piped)",
+            case.name
+        );
+        assert_eq!(
+            jgrep_output.status.code(),
+            grep_output.status.code(),
+            "case `{}`: exit (piped)",
             case.name
         );
     }
