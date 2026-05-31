@@ -9,27 +9,17 @@ use std::process;
 mod search;
 
 fn main() {
+    // let config = build_config_from_args();
     let args: Vec<String> = env::args().collect();
-    let config = match args.len() {
-        // read from stdin
-        2 => search::Config {
-            pattern: &args[1],
-            path: None,
-        },
-        // file passed
-        3 => search::Config {
-            pattern: &args[1],
-            path: args.get(2).map(String::as_str),
-        },
-        // otherwise error
-        _ => {
+    let config = match search::Config::new(&args) {
+        Ok(config) => config,
+        Err(_) => {
             eprintln!("Usage jgrep <pattern> [file]");
-            process::exit(2)
+            process::exit(2);
         }
     };
 
-    // step 1 does not reutnr anything, just cat the file
-    match search::run(config) {
+    match search::run_one(config) {
         Ok(sr) => {
             if sr.total_matches == 0 {
                 process::exit(1);

@@ -7,8 +7,11 @@ use std::process::Stdio;
 
 struct Case {
     name: &'static str,
-    path: &'static str,
-    pattern: &'static str,
+    // jgrep argument tail: [flags...,] pattern, then the file path LAST.
+    // grep runs the same args with `-F` prepended. The piped tests split the
+    // trailing path off and feed the file via stdin instead.
+    // (const can't hold `String`, so this is `&[&str]`, not `&[String]`.)
+    args: &'static [&'static str],
     want_stdoutput: &'static str,
     want_stderr: &'static str,
     want_exitstatus: u8,
@@ -17,24 +20,21 @@ struct Case {
 const ORACLE_CASES: &[Case] = &[
     Case {
         name: "empty file never matches",
-        path: "fixtures/empty.txt",
-        pattern: "banana",
+        args: &["banana", "fixtures/empty.txt"],
         want_stdoutput: "",
         want_stderr: "",
         want_exitstatus: 1,
     },
     Case {
         name: "match on a line without a trailing newline",
-        path: "fixtures/no_trailing_newline.txt",
-        pattern: "newline",
+        args: &["newline", "fixtures/no_trailing_newline.txt"],
         want_stdoutput: "third line no newline\n",
         want_stderr: "",
         want_exitstatus: 0,
     },
     Case {
         name: "two literal matches",
-        path: "fixtures/sample.txt",
-        pattern: "banana",
+        args: &["banana", "fixtures/sample.txt"],
         want_stdoutput: "\
 apple banana cherry
 banana split
@@ -43,17 +43,70 @@ banana split
         want_exitstatus: 0,
     },
     Case {
+        name: "two literal matches insensitive",
+        args: &["-i", "HElLo", "fixtures/sample.txt"],
+        want_stdoutput: "\
+hello world
+HELLO WORLD
+",
+        want_stderr: "",
+        want_exitstatus: 0,
+    },
+    Case {
+        name: "numbered lines",
+        args: &["-n", "hello", "fixtures/sample.txt"],
+        want_stdoutput: "\
+6:hello world
+",
+        want_stderr: "",
+        want_exitstatus: 0,
+    },
+    Case {
+        name: "inverse selection",
+        args: &["-v", "hello", "fixtures/sample.txt"],
+        want_stdoutput: "\
+The quick brown fox
+jumps over the lazy dog
+The Quick Brown Fox
+apple banana cherry
+banana split
+HELLO WORLD
+foo bar baz
+foobar
+123 numbers 456
+the end
+",
+        want_stderr: "",
+        want_exitstatus: 0,
+    },
+    Case {
+        name: "count flag",
+        args: &["-c", "hello", "fixtures/sample.txt"],
+        want_stdoutput: "\
+1
+",
+        want_stderr: "",
+        want_exitstatus: 0,
+    },
+    Case {
+        name: "flags combined",
+        args: &["-ivc", "hello", "fixtures/sample.txt"],
+        want_stdoutput: "\
+9
+",
+        want_stderr: "",
+        want_exitstatus: 0,
+    },
+    Case {
         name: "digits",
-        path: "fixtures/sample.txt",
-        pattern: "123",
+        args: &["123", "fixtures/sample.txt"],
         want_stdoutput: "123 numbers 456\n",
         want_stderr: "",
         want_exitstatus: 0,
     },
     Case {
         name: "case-sensitive capitalized The",
-        path: "fixtures/sample.txt",
-        pattern: "The",
+        args: &["The", "fixtures/sample.txt"],
         want_stdoutput: "\
 The quick brown fox
 The Quick Brown Fox
@@ -63,8 +116,7 @@ The Quick Brown Fox
     },
     Case {
         name: "space matches every line that contains one",
-        path: "fixtures/sample.txt",
-        pattern: " ",
+        args: &[" ", "fixtures/sample.txt"],
         want_stdoutput: "\
 The quick brown fox
 jumps over the lazy dog
@@ -82,24 +134,21 @@ the end
     },
     Case {
         name: "uppercase HELLO only",
-        path: "fixtures/sample.txt",
-        pattern: "HELLO",
+        args: &["HELLO", "fixtures/sample.txt"],
         want_stdoutput: "HELLO WORLD\n",
         want_stderr: "",
         want_exitstatus: 0,
     },
     Case {
         name: "lowercase hello only",
-        path: "fixtures/sample.txt",
-        pattern: "hello",
+        args: &["hello", "fixtures/sample.txt"],
         want_stdoutput: "hello world\n",
         want_stderr: "",
         want_exitstatus: 0,
     },
     Case {
         name: "no match on a populated file",
-        path: "fixtures/sample.txt",
-        pattern: "cucumber",
+        args: &["cucumber", "fixtures/sample.txt"],
         want_stdoutput: "",
         want_stderr: "",
         want_exitstatus: 1,
@@ -190,14 +239,15 @@ fn grep_against_jgrep() {
     for case in ORACLE_CASES {
         // jgrep
         let jgrep_output = Command::new(jgrep())
-            .args([case.pattern, case.path])
+            .args(case.args)
             .output()
             .expect("failed to spawn jgrep");
         let jgrep_stdout = String::from_utf8(jgrep_output.stdout).expect("stdout was not UTF-8");
         let jgrep_stderr = String::from_utf8(jgrep_output.stderr).expect("stderr was not UTF-8");
 
         let grep_output = Command::new("grep")
-            .args(["-F", case.pattern, case.path])
+            .arg("-F") // literal mode, matching jgrep's default
+            .args(case.args)
             .output()
             .expect("failed to spawn grep");
         let grep_stdout = String::from_utf8(grep_output.stdout).expect("stdout was not UTF-8");
@@ -244,23 +294,20 @@ enum Tool {
     Jgrep,
 }
 
-// tool that is able to run both grep and jgrep handling the plumbing
-fn run_piped(pattern: &str, input: &[u8], tool: Tool, path: Option<&str>) -> std::process::Output {
+// tool that is able to run both grep and jgrep handling the plumbing.
+// `args` is the argument tail (flags + pattern, no real path) — grep gets `-F`
+// prepended; the caller feeds the file content via `input` (stdin).
+fn run_piped(args: &[&str], input: &[u8], tool: Tool) -> std::process::Output {
     let mut program = match tool {
         Tool::Grep => Command::new("grep"),
         Tool::Jgrep => Command::new(jgrep()),
     };
-
-    let mut args: Vec<&str> = match tool {
-        Tool::Grep => vec!["-F", pattern],
-        Tool::Jgrep => vec![pattern],
-    };
-    if let Some(p) = path {
-        args.push(p); // append "-" (or any path) when requested
+    if let Tool::Grep = tool {
+        program.arg("-F"); // literal mode, matching jgrep's default
     }
 
     let mut child = program
-        .args(args) // no path arg → stdin mode
+        .args(args)
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
@@ -283,12 +330,14 @@ fn run_piped(pattern: &str, input: &[u8], tool: Tool, path: Option<&str>) -> std
 #[test]
 fn piped_oracle_without_file() {
     for case in ORACLE_CASES {
-        let input = std::fs::read(case.path).expect("read fixture");
+        // the path is the last arg; read it and feed it via stdin instead
+        let (&path, args) = case.args.split_last().expect("a case needs a path arg");
+        let input = std::fs::read(path).expect("read fixture");
 
-        let jgrep_output = run_piped(case.pattern, &input, Tool::Jgrep, None);
+        let jgrep_output = run_piped(args, &input, Tool::Jgrep);
         let jgrep_stdout = String::from_utf8(jgrep_output.stdout).expect("stdout not UTF-8");
 
-        let grep_output = run_piped(case.pattern, &input, Tool::Grep, None);
+        let grep_output = run_piped(args, &input, Tool::Grep);
         let grep_stdout = String::from_utf8(grep_output.stdout).expect("stdout not UTF-8");
 
         assert_eq!(
@@ -319,12 +368,17 @@ fn piped_oracle_without_file() {
 #[test]
 fn piped_oracle_with_dash() {
     for case in ORACLE_CASES {
-        let input = std::fs::read(case.path).expect("read fixture");
+        let (&path, prefix) = case.args.split_last().expect("a case needs a path arg");
+        let input = std::fs::read(path).expect("read fixture");
 
-        let jgrep_output = run_piped(case.pattern, &input, Tool::Jgrep, Some("-"));
+        // same args as stdin mode, but with an explicit "-" meaning stdin
+        let mut args = prefix.to_vec();
+        args.push("-");
+
+        let jgrep_output = run_piped(&args, &input, Tool::Jgrep);
         let jgrep_stdout = String::from_utf8(jgrep_output.stdout).expect("stdout not UTF-8");
 
-        let grep_output = run_piped(case.pattern, &input, Tool::Grep, Some("-"));
+        let grep_output = run_piped(&args, &input, Tool::Grep);
         let grep_stdout = String::from_utf8(grep_output.stdout).expect("stdout not UTF-8");
 
         assert_eq!(

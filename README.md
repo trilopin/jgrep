@@ -49,17 +49,20 @@ To auto-apply formatting: `cargo fmt`.
 
 ## Supported grep features
 
-Milestones completed so far (Phases 1–4):
+Milestones completed so far (Phases 1–5):
 
 - **Literal substring search** of a single file: `jgrep <pattern> <path>` prints
   matching lines, matching `grep -F <pattern> <path>` byte-for-byte.
 - **Reads stdin** when no file is given (`cat f | jgrep <pattern>`) or when the
   path is `-`, matching `grep -F` on the same input.
+- **Flags** `-i` (case-insensitive), `-v` (invert), `-n` (line numbers), `-c`
+  (count only), including bundled short flags (e.g. `-in`, `-ivc`); each matches
+  the equivalent `grep -F` flag, verified in both file and stdin modes.
 - **Unix exit codes:** `0` = at least one line matched, `1` = no match, `2` = error.
 - **Error handling** with messages on stderr for: wrong argument count (usage),
-  missing file, and a path that is a directory. (Permission-denied is handled the
-  same way — verified manually — but not covered by an automated test, since it
-  requires runtime `chmod` setup that git can't version.)
+  unknown flag, missing file, and a path that is a directory. (Permission-denied
+  is handled the same way — verified manually — but not covered by an automated
+  test, since it requires runtime `chmod` setup that git can't version.)
 
-Not yet implemented: flags (`-i`/`-v`/`-n`/`-c`), multiple files / `-r`,
-and real regular expressions.
+Not yet implemented: multiple files / `-r`, and real regular expressions. `--`
+(end-of-options) is not recognized, so patterns starting with `-` aren't reachable.
