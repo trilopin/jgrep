@@ -49,15 +49,18 @@ To auto-apply formatting: `cargo fmt`.
 
 ## Supported grep features
 
-Milestones completed so far (Phases 1–6):
+Milestones completed so far (Phases 1–7):
 
-- **Literal substring search** of a single file: `jgrep <pattern> <path>` prints
-  matching lines, matching `grep -F <pattern> <path>` byte-for-byte.
+- **Regular expressions by default** (via the `regex` crate): the pattern is an
+  extended regex, matching `grep -E` for anchors, character classes, alternation,
+  and quantifiers. An invalid pattern reports a parse error and exits 2.
+- **`-F` literal mode**: treats the pattern as a fixed string (like `grep -F`),
+  bypassing the regex engine.
 - **Reads stdin** when no file is given (`cat f | jgrep <pattern>`) or when the
-  path is `-`, matching `grep -F` on the same input.
+  path is `-`.
 - **Flags** `-i` (case-insensitive), `-v` (invert), `-n` (line numbers), `-c`
-  (count only), including bundled short flags (e.g. `-in`, `-ivc`); each matches
-  the equivalent `grep -F` flag, verified in both file and stdin modes.
+  (count only), `-F` (literal), `-r` (recursive), including bundled short flags
+  (e.g. `-in`, `-ivc`).
 - **Multiple files and recursion (`-r`):** searches N paths; matching lines are
   prefixed with the filename when more than one file is searched (or under `-r`),
   and `-r` descends directories. A bad path (missing / not readable / a directory
@@ -65,9 +68,10 @@ Milestones completed so far (Phases 1–6):
 - **Unix exit codes:** `0` = at least one line matched, `1` = no match, `2` = error
   (error takes precedence — a missing file among matches still exits 2).
 - **Error handling** with messages on stderr for: wrong argument count (usage),
-  unknown flag, missing file, and a path that is a directory. (Permission-denied
-  is handled the same way — verified manually — but not covered by an automated
-  test, since it requires runtime `chmod` setup that git can't version.)
+  unknown flag, invalid regex, missing file, and a path that is a directory.
+  (Permission-denied is handled the same way — verified manually — but not
+  covered by an automated test, since it requires runtime `chmod` git can't version.)
 
-Not yet implemented: real regular expressions. `--` (end-of-options) is not
-recognized, so patterns starting with `-` aren't reachable.
+Notes / known differences: the regex dialect is the Rust `regex` crate (ERE/PCRE-
+like), so a few constructs differ from POSIX grep (no backreferences, etc.). `--`
+(end-of-options) is not recognized, so patterns starting with `-` aren't reachable.

@@ -1,3 +1,4 @@
+use regex::RegexBuilder;
 use std::error::Error;
 use std::fs;
 use std::fs::File;
@@ -6,6 +7,7 @@ use std::path::Path;
 
 #[derive(Default, PartialEq, Eq, Debug)]
 pub struct Flags {
+    pub match_literal: bool,
     pub case_insensitive: bool,
     pub invert_match: bool,
     pub count_matches: bool,
@@ -17,6 +19,7 @@ impl Flags {
     pub fn update(&mut self, flag_str: &str) -> Result<(), Box<dyn Error>> {
         for token in flag_str.chars().skip(1) {
             match token {
+                'F' => self.match_literal = true,
                 'i' => self.case_insensitive = true,
                 'c' => self.count_matches = true,
                 'v' => self.invert_match = true,
@@ -204,7 +207,7 @@ pub fn run_one(
         None => Box::new(io::stdin().lock()),
     };
 
-    let matcher = Matcher::new(&config.pattern, &config.flags);
+    let matcher = Matcher::new(&config.pattern, &config.flags)?;
 
     let mut line_number: usize = 1;
     for line in reader.lines() {
@@ -255,25 +258,40 @@ fn render_match(
     output.join(":")
 }
 
+enum NeedleType {
+    Literal(String),
+    Regex(regex::Regex),
+}
+
 struct Matcher {
-    needle: String,
+    needle: NeedleType,
     case_insensitive: bool,
     invert_match: bool,
 }
 
 impl Matcher {
-    fn new(needle: &str, flags: &Flags) -> Self {
-        let n = if flags.case_insensitive {
-            needle.to_lowercase()
+    fn new(needle: &str, flags: &Flags) -> Result<Self, Box<dyn Error>> {
+        let n = if flags.match_literal {
+            if flags.case_insensitive {
+                NeedleType::Literal(needle.to_lowercase())
+            } else {
+                NeedleType::Literal(needle.to_string())
+            }
         } else {
-            needle.to_string()
+            let re = RegexBuilder::new(needle)
+                .case_insensitive(flags.case_insensitive)
+                .build();
+            match re {
+                Ok(r) => NeedleType::Regex(r),
+                Err(e) => return Err(e.into()),
+            }
         };
 
-        Matcher {
+        Ok(Matcher {
             needle: n,
             case_insensitive: flags.case_insensitive,
             invert_match: flags.invert_match,
-        }
+        })
     }
 
     fn matches(&self, line: &str) -> bool {
@@ -283,7 +301,10 @@ impl Matcher {
             line
         };
 
-        let matched = l.contains(&self.needle);
+        let matched = match &self.needle {
+            NeedleType::Literal(n) => l.contains(n),
+            NeedleType::Regex(r) => r.is_match(l),
+        };
 
         if self.invert_match { !matched } else { matched }
     }
@@ -362,7 +383,7 @@ mod tests {
         for (needle, haystack, flags_str, want) in cases {
             let mut flags = Flags::default();
             flags.update(flags_str).expect("could not parse flags");
-            let matcher = Matcher::new(needle, &flags);
+            let matcher = Matcher::new(needle, &flags).expect("can not create matcher");
             assert_eq!(
                 matcher.matches(haystack),
                 want,
@@ -376,6 +397,7 @@ mod tests {
         assert_eq!(
             Flags::default(),
             Flags {
+                match_literal: false,
                 case_insensitive: false,
                 invert_match: false,
                 count_matches: false,
@@ -404,6 +426,13 @@ mod tests {
                 },
             ),
             (
+                "-F",
+                Flags {
+                    match_literal: true,
+                    ..Default::default()
+                },
+            ),
+            (
                 "-v",
                 Flags {
                     invert_match: true,
@@ -428,6 +457,7 @@ mod tests {
             (
                 "-icvn",
                 Flags {
+                    match_literal: false,
                     case_insensitive: true,
                     count_matches: true,
                     invert_match: true,

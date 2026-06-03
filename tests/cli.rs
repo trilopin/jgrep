@@ -238,6 +238,49 @@ fixtures/nested/sample_copy.txt:3:The Quick Brown Fox
     },
 ];
 
+// Regex cases. jgrep treats the pattern as a regex by default, so the oracle is
+// `grep -E` (extended regex), NOT `grep -F`. The Rust `regex` crate is ERE/PCRE-
+// like, so it lines up with `-E` for anchors, classes, alternation, quantifiers.
+const ORACLE_REGEX_CASES: &[Case] = &[
+    Case {
+        name: "anchor at start of line",
+        args: &["^The", "fixtures/sample.txt"],
+        want_stdoutput: "\
+The quick brown fox
+The Quick Brown Fox
+",
+        want_stderr: "",
+        want_exitstatus: 0,
+    },
+    Case {
+        name: "alternation",
+        args: &["fox|dog", "fixtures/sample.txt"],
+        want_stdoutput: "\
+The quick brown fox
+jumps over the lazy dog
+",
+        want_stderr: "",
+        want_exitstatus: 0,
+    },
+    Case {
+        name: "character class with quantifier",
+        args: &["[0-9]+", "fixtures/sample.txt"],
+        want_stdoutput: "123 numbers 456\n",
+        want_stderr: "",
+        want_exitstatus: 0,
+    },
+    Case {
+        name: "case-insensitive anchored regex",
+        args: &["-i", "^he", "fixtures/sample.txt"],
+        want_stdoutput: "\
+hello world
+HELLO WORLD
+",
+        want_stderr: "",
+        want_exitstatus: 0,
+    },
+];
+
 // Error scenarios. These can't use grep as an oracle — jgrep's diagnostics and
 // usage text are its own, so we assert jgrep's behaviour directly. `args` is a
 // slice so each case can pass a different number of arguments.
@@ -341,6 +384,42 @@ fn grep_against_jgrep() {
         assert_eq!(
             jgrep_stderr, case.want_stderr,
             "case `{}`: stderr differs from expected",
+            case.name
+        );
+    }
+}
+
+#[test]
+fn regex_against_grep_e() {
+    for case in ORACLE_REGEX_CASES {
+        let jgrep_output = Command::new(jgrep())
+            .args(case.args)
+            .output()
+            .expect("failed to spawn jgrep");
+        let jgrep_stdout = String::from_utf8(jgrep_output.stdout).expect("stdout was not UTF-8");
+
+        // regex oracle is `grep -E` (extended regex), not `grep -F`
+        let grep_output = Command::new("grep")
+            .arg("-E")
+            .args(case.args)
+            .output()
+            .expect("failed to spawn grep");
+        let grep_stdout = String::from_utf8(grep_output.stdout).expect("stdout was not UTF-8");
+
+        assert_eq!(
+            jgrep_stdout, grep_stdout,
+            "case `{}`: stdout differs from grep -E",
+            case.name
+        );
+        assert_eq!(
+            jgrep_output.status.code(),
+            grep_output.status.code(),
+            "case `{}`: exit code differs from grep -E",
+            case.name
+        );
+        assert_eq!(
+            jgrep_stdout, case.want_stdoutput,
+            "case `{}`: stdout differs from expected",
             case.name
         );
     }
