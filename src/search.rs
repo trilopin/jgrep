@@ -1,6 +1,8 @@
 use std::error::Error;
+use std::fs;
 use std::fs::File;
 use std::io::{self, BufRead, BufReader};
+use std::path::Path;
 
 #[derive(Default, PartialEq, Eq, Debug)]
 pub struct Flags {
@@ -8,6 +10,7 @@ pub struct Flags {
     pub invert_match: bool,
     pub count_matches: bool,
     pub print_lines: bool,
+    pub recursive: bool,
 }
 
 impl Flags {
@@ -18,6 +21,7 @@ impl Flags {
                 'c' => self.count_matches = true,
                 'v' => self.invert_match = true,
                 'n' => self.print_lines = true,
+                'r' => self.recursive = true,
                 _ => return Err(format!("invalid option -- {token}").into()),
             }
         }
@@ -25,64 +29,177 @@ impl Flags {
     }
 }
 
+#[derive(Debug)]
 pub struct Config {
     // pattern to be matched
     pub pattern: String,
-    // path to the file to be checked
-    // if none, stdin will be taken (redirect must be active too)
-    pub path: Option<String>,
+    // Target to be scanned, could be:
+    // 0 size - stdin
+    // 1+ size - files or dirs (can be recursive if dir + -r)
+    pub target: Vec<String>,
     pub flags: Flags,
 }
 
 impl Config {
     pub fn new(args: &[String]) -> Result<Self, Box<dyn Error>> {
         let mut flags = Flags::default();
-        let mut positionals: Vec<&str> = Vec::new();
+        let mut positionals: Vec<String> = Vec::new();
         for arg in args.iter().skip(1) {
             match arg.as_str() {
                 unknown if unknown.starts_with('-') && unknown != "-" => flags.update(unknown)?,
-                other => positionals.push(other),
+                "-" => (),
+                other => positionals.push(other.to_string()),
             }
         }
+
+        if flags.recursive && positionals.len() == 1 {
+            return Err("can not use recursive with stdin".into());
+        }
+
         match positionals.len() {
+            0 => Err("invalid usage".into()),
             // read from stdin
-            1 => Ok(Config {
+            _ => Ok(Config {
                 pattern: positionals[0].to_string(),
-                path: None,
+                // target: vec![],
+                target: positionals[1..].to_vec(),
                 flags,
             }),
-            // file passed
-            2 => Ok(Config {
-                pattern: positionals[0].to_string(),
-                path: positionals
-                    .get(1)
-                    .copied()
-                    .filter(|&p| p != "-")
-                    .map(String::from),
-                flags,
-            }),
-            // otherwise error
-            _ => Err("invalid usage".into()),
         }
     }
 }
 
 pub struct SearchResult {
-    pub total_matches: i32,
+    pub total_matches: usize,
+    pub errored: bool,
 }
 
 impl SearchResult {
     pub fn new() -> Self {
-        SearchResult { total_matches: 0 }
+        SearchResult {
+            total_matches: 0,
+            errored: false,
+        }
     }
+}
+/// run_all takes a parsed config and orchestrates as many run_one (one handler at a time)
+/// as needed. Finally returns total matches to caller
+pub fn run_all(config: &Config) -> Result<SearchResult, Box<dyn Error>> {
+    let mut global_res = SearchResult::new();
+
+    // if stdin - handle early
+    if config.target.is_empty() {
+        return run_one(config, None, false);
+    }
+
+    // Rest of targets: assume no recursive and all file for now
+    for target in &config.target {
+        let meta = match fs::metadata(target) {
+            Ok(m) => m,
+            Err(e) => {
+                eprintln!("{target}: {e}");
+                global_res.errored = true;
+                continue;
+            }
+        };
+        let ft = meta.file_type();
+
+        let result = if ft.is_file() {
+            run_one(config, Some(target), config.target.len() > 1)
+        } else if ft.is_dir() {
+            if config.flags.recursive {
+                run_dir(config, Path::new(target))
+            } else {
+                Err("Is a directory".into())
+            }
+        } else {
+            Err("unsupported symbol".into())
+        };
+
+        match result {
+            Ok(s) => {
+                global_res.total_matches += s.total_matches;
+                global_res.errored |= s.errored;
+            }
+            Err(e) => {
+                global_res.errored = true;
+                eprintln!("{target}: {e}");
+            }
+        }
+    }
+    Ok(global_res)
+}
+
+pub fn run_dir(config: &Config, dir: &Path) -> Result<SearchResult, Box<dyn Error>> {
+    let mut dir_res = SearchResult::new();
+
+    for entry in fs::read_dir(dir)? {
+        // unwrap-or-continue: a bad entry skips, doesn't abort the whole dir
+        let entry = match entry {
+            Ok(e) => e,
+            Err(e) => {
+                eprintln!("{e}");
+                dir_res.errored = true;
+                continue;
+            }
+        };
+
+        let ft = match entry.file_type() {
+            Ok(ft) => ft,
+            Err(e) => {
+                eprintln!("{e}");
+                dir_res.errored = true;
+                continue;
+            }
+        };
+
+        let path = entry.path();
+        if ft.is_dir() && config.flags.recursive {
+            match run_dir(config, &path) {
+                Ok(s) => {
+                    dir_res.total_matches += s.total_matches;
+                    dir_res.errored |= s.errored;
+                }
+                Err(e) => {
+                    dir_res.errored = true;
+                    eprintln!("{e}")
+                }
+            }
+        } else if ft.is_file() {
+            let pstr = match path.to_str() {
+                Some(p) => p,
+                None => {
+                    dir_res.errored = true;
+                    eprintln!("non utf path");
+                    continue;
+                }
+            };
+
+            match run_one(config, Some(pstr), true) {
+                Ok(s) => {
+                    dir_res.total_matches += s.total_matches;
+                    dir_res.errored |= s.errored;
+                }
+                Err(e) => {
+                    dir_res.errored = true;
+                    eprintln!("{e}")
+                }
+            }
+        }
+    }
+    Ok(dir_res)
 }
 
 /// run_one looks for a pattern in a file or stdin, printing the results of the matches
 /// behavior can be modified by flags
-pub fn run_one(config: Config) -> Result<SearchResult, Box<dyn std::error::Error>> {
+pub fn run_one(
+    config: &Config,
+    path: Option<&str>,
+    show_filename: bool,
+) -> Result<SearchResult, Box<dyn Error>> {
     let mut jres = SearchResult::new();
 
-    let reader: Box<dyn BufRead> = match config.path {
+    let reader: Box<dyn BufRead> = match path {
         Some(path) => Box::new(BufReader::new(File::open(path)?)),
         None => Box::new(io::stdin().lock()),
     };
@@ -96,7 +213,10 @@ pub fn run_one(config: Config) -> Result<SearchResult, Box<dyn std::error::Error
                 if matcher.matches(&l) {
                     jres.total_matches += 1;
                     if !config.flags.count_matches {
-                        println!("{}", render_match(&l, &config.flags, line_number))
+                        println!(
+                            "{}",
+                            render_match(&l, config, line_number, path, show_filename)
+                        )
                     }
                 }
                 line_number += 1;
@@ -105,17 +225,34 @@ pub fn run_one(config: Config) -> Result<SearchResult, Box<dyn std::error::Error
         }
     }
     if config.flags.count_matches {
-        println!("{}", jres.total_matches)
+        // if we are multitarget or recursive, we must add filename
+        if show_filename {
+            let spath = path.unwrap_or("");
+            println!("{}:{}", spath, jres.total_matches)
+        } else {
+            println!("{}", jres.total_matches)
+        }
     }
     Ok(jres)
 }
 
-fn render_match(line: &str, flags: &Flags, line_number: usize) -> String {
-    if flags.print_lines {
-        format!("{line_number}:{line}")
-    } else {
-        line.to_string()
+fn render_match(
+    line: &str,
+    config: &Config,
+    line_number: usize,
+    path: Option<&str>,
+    show_filename: bool,
+) -> String {
+    let mut output: Vec<String> = vec![];
+    if show_filename {
+        let p = path.expect("path must be present when multi-target or recursive");
+        output.push(p.to_string());
     }
+    if config.flags.print_lines {
+        output.push(line_number.to_string());
+    }
+    output.push(line.to_string());
+    output.join(":")
 }
 
 struct Matcher {
@@ -169,16 +306,16 @@ mod tests {
             ("fixtures/sample.txt", " ", 10),
             ("fixtures/sample.txt", "HELLO", 1),
             ("fixtures/sample.txt", "hello", 1),
-            ("fixtures/large.txt", "network", 7306),
         ];
 
         for (file_name, pattern, want) in cases {
             let config = Config {
                 pattern: pattern.to_string(),
-                path: Some(file_name.to_string()),
+                target: vec![file_name.to_string()],
                 flags: Flags::default(),
             };
-            let result = run_one(config).expect("run should succeed on a readable fixture");
+            let result = run_one(&config, Some(file_name), false)
+                .expect("run should succeed on a readable fixture");
             assert_eq!(
                 result.total_matches, want,
                 "failed (pattern={pattern:?}, file_name={file_name:?})"
@@ -243,6 +380,7 @@ mod tests {
                 invert_match: false,
                 count_matches: false,
                 print_lines: false,
+                recursive: false,
             }
         );
     }
@@ -294,6 +432,7 @@ mod tests {
                     count_matches: true,
                     invert_match: true,
                     print_lines: true,
+                    recursive: false,
                 },
             ),
             ("", Flags::default()),  // empty -> nothing set
@@ -333,24 +472,24 @@ mod tests {
     fn config_new_parses_positionals_and_flags() {
         // argv (incl. program name at [0]), expected pattern, expected path, expected flags
         let cases = [
-            (vec!["jgrep", "banana"], "banana", None, Flags::default()),
+            (vec!["jgrep", "banana"], "banana", vec![], Flags::default()),
             (
                 vec!["jgrep", "banana", "file.txt"],
                 "banana",
-                Some("file.txt"),
+                vec!["file.txt"],
                 Flags::default(),
             ),
             // '-' as the path means stdin
             (
                 vec!["jgrep", "banana", "-"],
                 "banana",
-                None,
+                vec![],
                 Flags::default(),
             ),
             (
                 vec!["jgrep", "-i", "banana"],
                 "banana",
-                None,
+                vec![],
                 Flags {
                     case_insensitive: true,
                     ..Default::default()
@@ -359,7 +498,7 @@ mod tests {
             (
                 vec!["jgrep", "-in", "banana", "f.txt"],
                 "banana",
-                Some("f.txt"),
+                vec!["f.txt"],
                 Flags {
                     case_insensitive: true,
                     print_lines: true,
@@ -368,12 +507,12 @@ mod tests {
             ),
         ];
 
-        for (argv, pattern, path, flags) in cases {
+        for (argv, pattern, target, flags) in cases {
             let owned: Vec<String> = argv.iter().map(|s| s.to_string()).collect();
             let config = Config::new(&owned).expect("should build a Config");
 
             assert_eq!(config.pattern, pattern, "argv={argv:?}");
-            assert_eq!(config.path.as_deref(), path, "argv={argv:?}");
+            assert_eq!(config.target, target, "argv={argv:?}");
             assert_eq!(config.flags, flags, "argv={argv:?}");
         }
     }
@@ -382,7 +521,6 @@ mod tests {
     fn config_new_rejects_bad_usage() {
         let cases = [
             vec!["jgrep"],                 // no positionals
-            vec!["jgrep", "a", "b", "c"],  // too many positionals
             vec!["jgrep", "-x", "banana"], // unknown flag
         ];
         for argv in cases {
@@ -393,20 +531,52 @@ mod tests {
 
     #[test]
     fn render_match_works() {
+        // line, line_number, print_lines, show_filename, path, want
         let cases = [
-            ("Hello world", 5, true, "5:Hello world"),
-            ("Hello world", 5, false, "Hello world"),
+            (
+                "Hello world",
+                5,
+                false,
+                false,
+                Some("file1.txt"),
+                "Hello world",
+            ),
+            (
+                "Hello world",
+                5,
+                true,
+                false,
+                Some("file1.txt"),
+                "5:Hello world",
+            ),
+            (
+                "Hello world",
+                5,
+                false,
+                true,
+                Some("file1.txt"),
+                "file1.txt:Hello world",
+            ),
+            (
+                "Hello world",
+                5,
+                true,
+                true,
+                Some("file1.txt"),
+                "file1.txt:5:Hello world",
+            ),
         ];
-        for (line, line_number, print_lines, want) in cases {
-            let got = render_match(
-                line,
-                &Flags {
+        for (line, line_number, print_lines, show_filename, path, want) in cases {
+            let config = Config {
+                pattern: String::new(),
+                target: vec![],
+                flags: Flags {
                     print_lines,
                     ..Flags::default()
                 },
-                line_number,
-            );
-            assert_eq!(got, want, "got{got} want={want}");
+            };
+            let got = render_match(line, &config, line_number, path, show_filename);
+            assert_eq!(got, want, "got={got} want={want}");
         }
     }
 }

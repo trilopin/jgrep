@@ -1,0 +1,11 @@
+The quick brown fox
+jumps over the lazy dog
+The Quick Brown Fox
+apple banana cherry
+banana split
+hello world
+HELLO WORLD
+foo bar baz
+foobar
+123 numbers 456
+the end

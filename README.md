@@ -39,7 +39,7 @@ To auto-apply formatting: `cargo fmt`.
 | `empty.txt`                | Empty file                               |
 | `no_trailing_newline.txt`  | File whose final line has no `\n`         |
 | `unicode.txt`              | UTF-8 / multibyte content                |
-| `large.txt`                | Large generated file (git-ignored)       |
+| `nested/sample_copy.txt`   | Copy of `sample.txt` for recursion tests |
 
 ## Decisions
 
@@ -49,7 +49,7 @@ To auto-apply formatting: `cargo fmt`.
 
 ## Supported grep features
 
-Milestones completed so far (Phases 1–5):
+Milestones completed so far (Phases 1–6):
 
 - **Literal substring search** of a single file: `jgrep <pattern> <path>` prints
   matching lines, matching `grep -F <pattern> <path>` byte-for-byte.
@@ -58,11 +58,16 @@ Milestones completed so far (Phases 1–5):
 - **Flags** `-i` (case-insensitive), `-v` (invert), `-n` (line numbers), `-c`
   (count only), including bundled short flags (e.g. `-in`, `-ivc`); each matches
   the equivalent `grep -F` flag, verified in both file and stdin modes.
-- **Unix exit codes:** `0` = at least one line matched, `1` = no match, `2` = error.
+- **Multiple files and recursion (`-r`):** searches N paths; matching lines are
+  prefixed with the filename when more than one file is searched (or under `-r`),
+  and `-r` descends directories. A bad path (missing / not readable / a directory
+  without `-r`) reports to stderr and searching continues with the rest.
+- **Unix exit codes:** `0` = at least one line matched, `1` = no match, `2` = error
+  (error takes precedence — a missing file among matches still exits 2).
 - **Error handling** with messages on stderr for: wrong argument count (usage),
   unknown flag, missing file, and a path that is a directory. (Permission-denied
   is handled the same way — verified manually — but not covered by an automated
   test, since it requires runtime `chmod` setup that git can't version.)
 
-Not yet implemented: multiple files / `-r`, and real regular expressions. `--`
-(end-of-options) is not recognized, so patterns starting with `-` aren't reachable.
+Not yet implemented: real regular expressions. `--` (end-of-options) is not
+recognized, so patterns starting with `-` aren't reachable.

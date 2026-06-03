@@ -19,9 +19,11 @@ fn main() {
         }
     };
 
-    match search::run_one(config) {
+    match search::run_all(&config) {
         Ok(sr) => {
-            if sr.total_matches == 0 {
+            if sr.errored {
+                process::exit(2);
+            } else if sr.total_matches == 0 {
                 process::exit(1);
             }
             process::exit(0);

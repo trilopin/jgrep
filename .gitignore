@@ -1,6 +1,1 @@
 /target
-
-# Large real-world fixture for performance testing (Stretch milestone).
-# Host-specific log data — regenerate locally from the system journal, e.g.:
-#   journalctl --no-pager -o short-iso | tail -n 120000 > fixtures/large.txt
-/fixtures/large.txt

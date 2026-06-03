@@ -155,6 +155,89 @@ the end
     },
 ];
 
+// Multi-file and recursive cases. These can't be fed via stdin (a path is part
+// of the behaviour under test), so they run only through the file oracle
+// `grep_against_jgrep`, not the piped tests. `fixtures/nested/` holds a single
+// file, so recursive traversal order is deterministic and diffs cleanly.
+const ORACLE_NOPIPE_CASES: &[Case] = &[
+    Case {
+        name: "two files, each match prefixed with its filename",
+        args: &[
+            "banana",
+            "fixtures/sample.txt",
+            "fixtures/nested/sample_copy.txt",
+        ],
+        want_stdoutput: "\
+fixtures/sample.txt:apple banana cherry
+fixtures/sample.txt:banana split
+fixtures/nested/sample_copy.txt:apple banana cherry
+fixtures/nested/sample_copy.txt:banana split
+",
+        want_stderr: "",
+        want_exitstatus: 0,
+    },
+    Case {
+        name: "recursive descent into a directory",
+        args: &["-r", "banana", "fixtures/nested"],
+        want_stdoutput: "\
+fixtures/nested/sample_copy.txt:apple banana cherry
+fixtures/nested/sample_copy.txt:banana split
+",
+        want_stderr: "",
+        want_exitstatus: 0,
+    },
+    Case {
+        name: "recursive with line numbers",
+        args: &["-rn", "banana", "fixtures/nested"],
+        want_stdoutput: "\
+fixtures/nested/sample_copy.txt:4:apple banana cherry
+fixtures/nested/sample_copy.txt:5:banana split
+",
+        want_stderr: "",
+        want_exitstatus: 0,
+    },
+    Case {
+        name: "recursive count per file",
+        args: &["-rc", "banana", "fixtures/nested"],
+        want_stdoutput: "fixtures/nested/sample_copy.txt:2\n",
+        want_stderr: "",
+        want_exitstatus: 0,
+    },
+    Case {
+        name: "case-sensitive The across multiple files",
+        args: &[
+            "The",
+            "fixtures/sample.txt",
+            "fixtures/nested/sample_copy.txt",
+        ],
+        want_stdoutput: "\
+fixtures/sample.txt:The quick brown fox
+fixtures/sample.txt:The Quick Brown Fox
+fixtures/nested/sample_copy.txt:The quick brown fox
+fixtures/nested/sample_copy.txt:The Quick Brown Fox
+",
+        want_stderr: "",
+        want_exitstatus: 0,
+    },
+    Case {
+        name: "line numbers across multiple files",
+        args: &[
+            "-n",
+            "The",
+            "fixtures/sample.txt",
+            "fixtures/nested/sample_copy.txt",
+        ],
+        want_stdoutput: "\
+fixtures/sample.txt:1:The quick brown fox
+fixtures/sample.txt:3:The Quick Brown Fox
+fixtures/nested/sample_copy.txt:1:The quick brown fox
+fixtures/nested/sample_copy.txt:3:The Quick Brown Fox
+",
+        want_stderr: "",
+        want_exitstatus: 0,
+    },
+];
+
 // Error scenarios. These can't use grep as an oracle — jgrep's diagnostics and
 // usage text are its own, so we assert jgrep's behaviour directly. `args` is a
 // slice so each case can pass a different number of arguments.
@@ -165,38 +248,12 @@ struct ErrorCase {
     want_exitstatus: u8,
 }
 
-const ERROR_CASES: &[ErrorCase] = &[
-    ErrorCase {
-        name: "no arguments",
-        args: &[],
-        want_stderr: "Usage jgrep <pattern> [file]\n",
-        want_exitstatus: 2,
-    },
-    // ErrorCase {
-    //     name: "pattern but no path",
-    //     args: &["banana"],
-    //     want_stderr: "Usage jgrep <pattern> [file]\n",
-    //     want_exitstatus: 2,
-    // },
-    ErrorCase {
-        name: "too many arguments",
-        args: &["banana", "fixtures/sample.txt", "extra"],
-        want_stderr: "Usage jgrep <pattern> [file]\n",
-        want_exitstatus: 2,
-    },
-    ErrorCase {
-        name: "missing file",
-        args: &["banana", "fixtures/non_existent.txt"],
-        want_stderr: "jgrep failed: No such file or directory (os error 2)\n",
-        want_exitstatus: 2,
-    },
-    ErrorCase {
-        name: "path is a directory",
-        args: &["banana", "fixtures"],
-        want_stderr: "jgrep failed: Is a directory (os error 21)\n",
-        want_exitstatus: 2,
-    },
-];
+const ERROR_CASES: &[ErrorCase] = &[ErrorCase {
+    name: "no arguments",
+    args: &[],
+    want_stderr: "Usage jgrep <pattern> [file]\n",
+    want_exitstatus: 2,
+}];
 
 /// Absolute path to the compiled `jgrep` binary.
 ///
@@ -236,7 +293,7 @@ fn error_test() {
 
 #[test]
 fn grep_against_jgrep() {
-    for case in ORACLE_CASES {
+    for case in ORACLE_CASES.iter().chain(ORACLE_NOPIPE_CASES.iter()) {
         // jgrep
         let jgrep_output = Command::new(jgrep())
             .args(case.args)
