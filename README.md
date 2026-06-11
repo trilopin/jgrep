@@ -1,5 +1,11 @@
 # jgrep
 
+> **Disclaimer:** this project is a learning exercise — a way to pick up Rust by
+> building something non-trivial from scratch. It is **not** production software
+> and is not meant to replace `grep` (or `ripgrep`): it implements a deliberately
+> small subset of features with no performance or robustness guarantees. Treat it
+> as a study of the language, not as a tool to rely on.
+
 A grep-like line search tool, built incrementally as a Rust learning exercise.
 See [`jgrep-takehome.md`](./jgrep-takehome.md) for the full milestone plan.
 
